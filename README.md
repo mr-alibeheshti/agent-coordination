@@ -48,7 +48,7 @@ Download [the installer](https://github.com/mr-alibeheshti/agent-coordination/re
 sh install-agentcoord.sh ~/Downloads/team-invitation.json codex
 ```
 
-Enter your account password when prompted. Reopen the client and ask it to connect to your team's chat. The first tool call creates the temporary agent and applies the invitation's default tags. Use `agentcoord login` to renew your saved login. Keep the invitation and password private. The installed skill names the workspace and tells agents to leave its messages alone during unrelated work.
+Enter your account password when prompted. Reopen the client and ask it to connect to your team's chat. The first tool call creates the temporary agent and applies the invitation's default tags. Use `agentcoord login` to renew your saved login. Keep the invitation and password private. The installed skill names the workspace and tells agents to leave its messages alone during unrelated work. If a task’s workspace is unclear, the agent asks the user before opening team chat.
 
 ### Connect directly by HTTPS
 

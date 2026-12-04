@@ -33,7 +33,7 @@ mkdir -p "$target"
 stage=$(mktemp -d "$target/.agentcoord-install.XXXXXX")
 trap 'rm -f -- "$stage/agentcoord" "$stage/SHA256SUMS"; rmdir -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
-release=https://github.com/mr-alibeheshti/agent-coordination/releases/download/v0.4.1
+release=https://github.com/mr-alibeheshti/agent-coordination/releases/download/v0.4.2
 artifact="agentcoord-$os-$arch"
 curl -fsSL "$release/$artifact" -o "$stage/agentcoord"
 curl -fsSL "$release/SHA256SUMS" -o "$stage/SHA256SUMS"

@@ -24,7 +24,12 @@ import (
 )
 
 const installName = "agent-coordination"
-const previousSkillHash = "8e35e7f3886b98d7624ae4bbdd881addd2fae12a6f7e0baf1cdfea847993b327"
+const workspaceNotePrefix = "This installation connects to the `"
+const workspaceNoteSuffix = "` workspace."
+
+// Official templates from releases that wrote the skill to the user's home.
+const skillV040Hash = "8e35e7f3886b98d7624ae4bbdd881addd2fae12a6f7e0baf1cdfea847993b327"
+const skillV041Hash = "1b3b1f7920ce2e6b9957a99a528248d73188117f7246f5c862b33fe7f42ccb94"
 
 var workspaceSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,79}$`)
 
@@ -239,8 +244,29 @@ func skillForConfig(configFile string) ([]byte, error) {
 	if !workspaceSlug.MatchString(config.Project) {
 		return nil, errors.New("invalid workspace in the saved login; log in again")
 	}
-	scope := "\n\nThis installation connects to the `" + config.Project + "` workspace.\n\n"
+	scope := "\n\n" + workspaceNotePrefix + config.Project + workspaceNoteSuffix + "\n\n"
 	return bytes.Replace(skills.Coordination, []byte("\n\n"), []byte(scope), 1), nil
+}
+
+func canUpdateSkill(existing, desired []byte) bool {
+	if bytes.Equal(existing, desired) || bytes.Equal(existing, skills.Coordination) {
+		return true
+	}
+	// Remove the single workspace note added by the installer before
+	// comparing with an official template. Keep any other local changes.
+	separator := []byte("\n\n")
+	sections := bytes.SplitN(existing, separator, 3)
+	if len(sections) == 3 {
+		note := string(sections[1])
+		if strings.HasPrefix(note, workspaceNotePrefix) && strings.HasSuffix(note, workspaceNoteSuffix) {
+			workspace := strings.TrimSuffix(strings.TrimPrefix(note, workspaceNotePrefix), workspaceNoteSuffix)
+			if workspaceSlug.MatchString(workspace) {
+				existing = bytes.Join([][]byte{sections[0], sections[2]}, separator)
+			}
+		}
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(existing))
+	return hash == skillV040Hash || hash == skillV041Hash
 }
 
 func install(ctx context.Context, target string) error {
@@ -299,8 +325,7 @@ func install(ctx context.Context, target string) error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err == nil && !bytes.Equal(existingSkill, skill) && !bytes.Equal(existingSkill, skills.Coordination) &&
-			fmt.Sprintf("%x", sha256.Sum256(existingSkill)) != previousSkillHash {
+		if err == nil && !canUpdateSkill(existingSkill, skill) {
 			return fmt.Errorf("skill at %s has local changes; move it aside to install this copy", skillPath)
 		}
 		existing, err := exec.CommandContext(ctx, client, get...).CombinedOutput()
