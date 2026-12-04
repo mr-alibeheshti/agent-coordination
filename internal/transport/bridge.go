@@ -2,8 +2,11 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
+
+	"agent-coordination/internal/coord"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -11,6 +14,7 @@ import (
 type bridgeAgent struct {
 	owner   Conn
 	label   string
+	tags    []string
 	mu      sync.Mutex
 	remote  *mcp.ClientSession
 	child   Conn
@@ -18,17 +22,18 @@ type bridgeAgent struct {
 	lastUse time.Time
 }
 
-func Bridge(ctx context.Context, owner Conn, label string, local mcp.Transport) error {
-	agent := &bridgeAgent{owner: owner, label: label}
-	first, err := agent.session(ctx)
+func Bridge(ctx context.Context, owner Conn, label string, local mcp.Transport, projectTags ...string) error {
+	agent := &bridgeAgent{owner: owner, label: label, tags: projectTags}
+	discovery, err := owner.Connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer agent.close()
 	server := mcp.NewServer(&mcp.Implementation{Name: "agent-coordination", Version: Version},
 		&mcp.ServerOptions{Instructions: instructions})
-	for tool, err := range first.Tools(ctx, nil) {
+	for tool, err := range discovery.Tools(ctx, nil) {
 		if err != nil {
+			_ = discovery.Close()
 			return err
 		}
 		server.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -43,6 +48,7 @@ func Bridge(ctx context.Context, owner Conn, label string, local mcp.Transport) 
 			return result, err
 		})
 	}
+	_ = discovery.Close()
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	defer stopHeartbeat()
 	go agent.heartbeat(heartbeatCtx)
@@ -64,11 +70,21 @@ func (a *bridgeAgent) session(ctx context.Context) (*mcp.ClientSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	next := Conn{BaseURL: a.owner.BaseURL, Token: grant.Token}
+	next := a.owner
+	next.Token = grant.Token
 	session, err := next.Connect(ctx)
 	if err != nil {
 		closeTemporaryAgent(next)
 		return nil, err
+	}
+	if len(a.tags) != 0 {
+		params := &mcp.CallToolParams{Name: "set_agent_projects", Arguments: coord.SetAgentProjects{ProjectTags: a.tags}}
+		result, err := session.CallTool(ctx, params)
+		if err != nil || result.IsError {
+			_ = session.Close()
+			closeTemporaryAgent(next)
+			return nil, errors.New("could not follow the project tags in your team invitation")
+		}
 	}
 	a.child = next
 	a.remote = session

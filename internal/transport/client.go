@@ -19,8 +19,9 @@ import (
 )
 
 type Conn struct {
-	BaseURL string
-	Token   string
+	BaseURL       string
+	Token         string
+	HTTPTransport http.RoundTripper
 }
 
 func BaseURL(value string) (string, error) {
@@ -37,20 +38,27 @@ func BaseURL(value string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-type bearerTransport struct{ token string }
+type bearerTransport struct {
+	token     string
+	transport http.RoundTripper
+}
 
 func (b bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	copy := req.Clone(req.Context())
 	if b.token != "" {
 		copy.Header.Set("Authorization", "Bearer "+b.token)
 	}
-	return http.DefaultTransport.RoundTrip(copy)
+	return b.transport.RoundTrip(copy)
 }
 
 func (c Conn) httpClient() *http.Client {
+	base := c.HTTPTransport
+	if base == nil {
+		base = http.DefaultTransport
+	}
 	return &http.Client{
 		Timeout:       30 * time.Second,
-		Transport:     bearerTransport{token: c.Token},
+		Transport:     bearerTransport{token: c.Token, transport: base},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

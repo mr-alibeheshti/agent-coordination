@@ -16,10 +16,11 @@ import (
 )
 
 func report(ctx context.Context) error {
-	connection, err := loadConnection()
+	connection, closeConnection, err := loadConnection(ctx, "")
 	if err != nil {
 		return err
 	}
+	defer closeConnection()
 	decoder := json.NewDecoder(io.LimitReader(os.Stdin, 8193))
 	decoder.DisallowUnknownFields()
 	var input coord.Observation
@@ -55,10 +56,11 @@ func observeKubernetes(ctx context.Context, args []string) error {
 	if *interval < 2*time.Second || *interval > 30*time.Second {
 		return errors.New("interval must be from 2 to 30 seconds")
 	}
-	connection, err := loadConnection()
+	connection, closeConnection, err := loadConnection(ctx, "")
 	if err != nil {
 		return err
 	}
+	defer closeConnection()
 	kubectl, err := exec.LookPath("kubectl")
 	if err != nil {
 		return errors.New("kubectl is required for Kubernetes observation")

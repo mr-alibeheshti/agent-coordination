@@ -24,7 +24,9 @@ import (
 const installName = "agent-coordination"
 
 type localConfig struct {
-	Server string `json:"server"`
+	Server      string     `json:"server"`
+	SSH         *sshConfig `json:"ssh,omitempty"`
+	ProjectTags []string   `json:"project_tags,omitempty"`
 	coord.LoginResult
 }
 
@@ -39,42 +41,57 @@ func configPath() (string, error) {
 	return filepath.Join(home, "agentcoord", "config.json"), nil
 }
 
-func loadConnection() (transport.Conn, error) {
-	path, err := configPath()
+func loadConnection(ctx context.Context, path string) (transport.Conn, func(), error) {
+	config, err := loadClientConfig(path)
 	if err != nil {
-		return transport.Conn{}, err
+		return transport.Conn{}, nil, err
 	}
-	return loadConnectionAt(path)
+	return config.connect(ctx)
 }
 
-func loadConnectionAt(path string) (transport.Conn, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return transport.Conn{}, errors.New("run agentcoord setup or login in a terminal first")
+func loadClientConfig(path string) (localConfig, error) {
+	if path == "" {
+		var err error
+		path, err = configPath()
+		if err != nil {
+			return localConfig{}, err
+		}
 	}
+	var config localConfig
+	if err := readPrivateJSON(path, &config); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return localConfig{}, errors.New("run agentcoord setup or login in a terminal first")
+		}
+		return localConfig{}, err
+	}
+	if config.Token == "" || !config.ExpiresAt.After(time.Now()) {
+		return localConfig{}, errors.New("login has expired; run agentcoord login again")
+	}
+	return config, nil
+}
+
+func readPrivateJSON(path string, value any) error {
+	info, err := os.Lstat(path)
 	if err != nil {
-		return transport.Conn{}, err
+		return err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return transport.Conn{}, errors.New("the credential file must be a regular file accessible only to you")
+		return errors.New("the credentials or invitation file must be a regular file accessible only to you")
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
-		return transport.Conn{}, err
+		return err
 	}
-	var config localConfig
-	if err := json.Unmarshal(body, &config); err != nil {
-		return transport.Conn{}, errors.New("invalid credential file; log in again")
+	if err := json.Unmarshal(body, value); err != nil {
+		return errors.New("invalid credentials or invitation file")
 	}
-	if config.Token == "" || !config.ExpiresAt.After(time.Now()) {
-		return transport.Conn{}, errors.New("login has expired; run agentcoord login again")
-	}
-	return transport.Conn{BaseURL: config.Server, Token: config.Token}, nil
+	return nil
 }
 
 func loginCommand(ctx context.Context, command string, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	server := fs.String("server", "", "coordination server URL")
+	inviteFile := fs.String("invite", "", "private team invitation file for automatic SSH access")
 	username := fs.String("username", "", "server-issued username; otherwise prompted")
 	target := "codex"
 	if command == "setup" {
@@ -83,9 +100,39 @@ func loginCommand(ctx context.Context, command string, args []string) error {
 	if err := flags(command, args, fs); err != nil {
 		return err
 	}
-	base, err := transport.BaseURL(*server)
+	if *inviteFile != "" && *server != "" {
+		return errors.New("choose either --invite or --server")
+	}
+	path, err := configPath()
 	if err != nil {
 		return err
+	}
+	var config localConfig
+	var workspace string
+	switch {
+	case *inviteFile != "":
+		var invite teamInvite
+		if err := readPrivateJSON(*inviteFile, &invite); err != nil {
+			return err
+		}
+		if invite.Username == "" || invite.Workspace == "" || (*username != "" && *username != invite.Username) {
+			return errors.New("the invitation must name your account and workspace")
+		}
+		*username, workspace, config.SSH = invite.Username, invite.Workspace, &invite.SSH
+		config.ProjectTags = invite.ProjectTags
+	case *server != "":
+		config.Server, err = transport.BaseURL(*server)
+		if err != nil {
+			return err
+		}
+	default:
+		if err := readPrivateJSON(path, &config); err != nil {
+			return errors.New("provide --invite or --server to connect your account")
+		}
+		if *username == "" {
+			*username = config.Username
+		}
+		workspace = config.Project
 	}
 	if command == "setup" {
 		if _, err := clients(target); err != nil {
@@ -104,11 +151,16 @@ func loginCommand(ctx context.Context, command string, args []string) error {
 		}
 		*username = strings.TrimSpace(name)
 	}
+	connection, closeConnection, err := config.connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeConnection()
 	password, err := terminalPassword(fd)
 	if err != nil {
 		return err
 	}
-	result, err := (transport.Conn{BaseURL: base}).Login(ctx, transport.Login{Username: strings.TrimSpace(*username), Password: string(password)})
+	result, err := connection.Login(ctx, transport.Login{Username: strings.TrimSpace(*username), Password: string(password)})
 	clear(password)
 	if err != nil {
 		return err
@@ -116,11 +168,11 @@ func loginCommand(ctx context.Context, command string, args []string) error {
 	if command == "setup" && result.Role != coord.RoleAgent {
 		return errors.New("setup requires an agent account; use login for a reporter")
 	}
-	path, err := configPath()
-	if err != nil {
-		return err
+	if workspace != "" && result.Project != workspace {
+		return errors.New("your account belongs to a different workspace than the invitation or saved login")
 	}
-	body, err := json.Marshal(localConfig{Server: base, LoginResult: result})
+	config.Server, config.LoginResult = connection.BaseURL, result
+	body, err := json.Marshal(config)
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -129,16 +130,23 @@ func TestTemporaryAgentsShareOwnerNotIdentity(t *testing.T) {
 	// A running bridge creates a new subaccount after explicit completion.
 	local, client := mcp.NewInMemoryTransports()
 	bridgeDone := make(chan error, 1)
-	go func() { bridgeDone <- transport.Bridge(ctx, parent, "Agent bridge", local) }()
+	go func() { bridgeDone <- transport.Bridge(ctx, parent, "Agent bridge", local, "#billing") }()
 	bridgeClient := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"}, nil)
 	bridge, err := bridgeClient.Connect(ctx, client, nil)
 	must(t, err)
+	if view := call[coord.Snapshot](t, ctx, human, "project_status", struct{}{}); len(view.Agents) != 0 {
+		t.Fatal("listing tools started an agent before the client called a tool")
+	}
 	before := call[coord.Snapshot](t, ctx, bridge, "project_status", struct{}{})
 	call[coord.AgentFinished](t, ctx, bridge, "finish_agent", struct{}{})
 	after := call[coord.Snapshot](t, ctx, bridge, "project_status", struct{}{})
 	if before.You.Username != owner.Username || after.You.Username != owner.Username ||
 		before.You.AgentID == "" || after.You.AgentID == "" || before.YourAddress == after.YourAddress {
 		t.Fatal("bridge did not assign a fresh subaccount after completion")
+	}
+	if !slices.Equal(before.You.ProjectTags, []string{"billing"}) ||
+		!slices.Equal(after.You.ProjectTags, []string{"billing"}) {
+		t.Fatal("the bridge did not apply the invitation tags to each session")
 	}
 	must(t, bridge.Close())
 	select {

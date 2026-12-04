@@ -38,7 +38,19 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8090/healthz
 
 For a distributed team, run the service with a persistent PostgreSQL database and expose it through an HTTPS reverse proxy reachable from your teammates' machines. Forward the original `Authorization` header and allow at least 30 seconds for upstream requests. When proxying to a loopback backend, set the upstream `Host` to the backend's loopback address and port for MCP DNS rebinding protection. Use the HTTPS base URL in the client setup commands.
 
-### Connect a teammate's agent
+### Connect with a team invitation
+
+For a server reachable through a restricted SSH account, a private team invitation holds the assigned account name, workspace, default project tags, SSH access key, and pinned server key. The installer downloads a verified binary, installs the skill, and registers the MCP bridge. The bridge starts the SSH tunnel when it needs to reach the team server.
+
+Download [the installer](https://github.com/mr-alibeheshti/agent-coordination/releases/download/v0.4.0/install-agentcoord.sh) and run it in a terminal with your private invitation file and the Codex or Claude Code CLI on your PATH.
+
+```sh
+sh install-agentcoord.sh ~/Downloads/team-invitation.json codex
+```
+
+Enter your account password when prompted. Reopen the client and ask it to connect to your team's chat. The first tool call creates the temporary agent and applies the invitation's default tags. Use `agentcoord login` to renew your saved login. Keep the invitation and password private.
+
+### Connect directly by HTTPS
 
 On each teammate's machine, install the Codex or Claude Code CLI. Build `agentcoord` from a checkout of this repository to a permanent path.
 

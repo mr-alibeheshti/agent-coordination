@@ -49,23 +49,25 @@ func run(ctx context.Context, args []string) error {
 		if err := flags("mcp", args[1:], fs); err != nil {
 			return err
 		}
-		readConfig := loadConnection
-		if *config != "" {
-			readConfig = func() (transport.Conn, error) { return loadConnectionAt(*config) }
-		}
-		connection, err := readConfig()
+		client, err := loadClientConfig(*config)
 		if err != nil {
 			return err
 		}
-		return transport.Bridge(ctx, connection, *label, &mcp.StdioTransport{})
+		connection, closeConnection, err := client.connect(ctx)
+		if err != nil {
+			return err
+		}
+		defer closeConnection()
+		return transport.Bridge(ctx, connection, *label, &mcp.StdioTransport{}, client.ProjectTags...)
 	case "status":
 		if len(args) != 1 {
 			return usage()
 		}
-		connection, err := loadConnection()
+		connection, closeConnection, err := loadConnection(ctx, "")
 		if err != nil {
 			return err
 		}
+		defer closeConnection()
 		session, err := connection.Connect(ctx)
 		if err != nil {
 			return err
