@@ -24,7 +24,7 @@ type StartWork struct {
 	Title       string                 `json:"title"`
 	Repository  string                 `json:"repository" jsonschema:"Project-local repository identifier such as core or frontend"`
 	Branch      string                 `json:"branch"`
-	TaskRef     string                 `json:"task_ref,omitempty"`
+	TaskRef     string                 `json:"task_ref,omitempty" jsonschema:"Ticket or task reference shared by work items across repositories"`
 	Paths       []string               `json:"paths" jsonschema:"Exact repository-relative paths planned for editing"`
 	AfterWorkID int64                  `json:"after_work_id,omitempty"`
 	AfterDeploy *DeploymentRequirement `json:"after_deploy,omitempty"`
@@ -69,7 +69,7 @@ func (s *Store) StartWork(ctx context.Context, who Principal, input StartWork) (
 	if err := mustText(input.Branch, "branch", 180); err != nil {
 		return WorkView{}, err
 	}
-	if len(input.TaskRef) > 160 || input.AfterWorkID < 0 {
+	if len(input.TaskRef) > 160 || strings.ContainsRune(input.TaskRef, 0) || input.AfterWorkID < 0 {
 		return WorkView{}, InputError("invalid task_ref or after_work_id")
 	}
 	paths, err := cleanPaths(input.Paths)

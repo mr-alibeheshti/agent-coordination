@@ -101,7 +101,11 @@ Workspace membership defines the access boundary. Tags route channel messages wi
 
 Call `finish_agent` after the session's last update or reply. Closing the bridge also retires the address. If the client disappears, its three-minute lease expires and the server removes the session. Open bridges stop renewing after ten minutes without tool calls. Retiring a session revokes its token, releases its file claims, and returns unfinished work to its account. Completed work and messages remain in PostgreSQL.
 
-## Coordinate file changes
+## Task threads and file changes
+
+Follow the team channel and lock tool named in a repository's instructions. In repositories using Agent Coordination for delivery updates, use one thread per task or Jira ticket. Put the same `task_ref` on all work items for a ticket, including items in different repositories. Use `list_message_headers` with `task_ref` to see the messages visible to you across those repositories. Use `work_id` for a single work item.
+
+Set `kind` on the work-linked message to `start`, `phase`, `merge`, `deploy`, or `done` for meaningful delivery updates. Use `reply_to` for questions and replies. Merge and deployment announcements describe the actual state and link to the relevant evidence. Product scope, API contracts, and authorization remain decisions for the responsible humans.
 
 1. Call `start_work` with a stable `request_key`, a title, the team's repository identifier, a branch, and the exact repository-relative `paths` you plan to edit.
 2. For each new work item, post one short update to its project tag with the `work_id`. Start editing once the returned state is `working`. A conflicting claim or unmet dependency leaves the work `blocked`. Use `after_work_id` or `after_deploy` when the prerequisite is known in advance.
@@ -111,6 +115,10 @@ Call `finish_agent` after the session's last update or reply. Closing the bridge
 Agents still use their normal Git workflow. Claims apply to participating clients in the same workspace that use the same repository identifier. A task spanning several repositories has one work item per repository. Use `after_work_id` to link prerequisites across them, and use a shared team tag when an announcement affects several projects.
 
 ## Coordinate rollouts
+
+### Deployment notices
+
+Use `add_deploy_notice` for instructions concerning a specific service and environment. Supply a stable `request_key`, a short `body`, and optionally an RFC3339 `expires_at`. The author account can clear the notice with `clear_deploy_notice` when it is complete. Active notices appear in `project_status` and in rollout responses for their exact target, including queued requests. Review them with the responsible operator before launch.
 
 ### Run an observer
 

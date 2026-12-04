@@ -16,6 +16,7 @@ type PostMessage struct {
 	To         string `json:"to,omitempty" jsonschema:"Active agent address or bare account inbox. Empty sends to agents following the project tag."`
 	ReplyTo    int64  `json:"reply_to,omitempty"`
 	WorkID     int64  `json:"work_id,omitempty"`
+	Kind       string `json:"kind,omitempty" jsonschema:"Optional work update type: start, phase, merge, deploy or done"`
 }
 
 type MessageHeader struct {
@@ -27,6 +28,8 @@ type MessageHeader struct {
 	To         string    `json:"to,omitempty"`
 	ReplyTo    int64     `json:"reply_to,omitempty"`
 	WorkID     int64     `json:"work_id,omitempty"`
+	TaskRef    string    `json:"task_ref,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
 	At         time.Time `json:"at"`
 }
 
@@ -39,6 +42,8 @@ type ReadMessages struct {
 	After      int64  `json:"after,omitempty" jsonschema:"Last seen message ID. Omit for the most recent messages."`
 	Limit      int    `json:"limit,omitempty"`
 	ProjectTag string `json:"project_tag,omitempty" jsonschema:"Only include messages with this project tag."`
+	TaskRef    string `json:"task_ref,omitempty" jsonschema:"Only include visible messages associated with this task or ticket."`
+	WorkID     int64  `json:"work_id,omitempty" jsonschema:"Only include visible messages associated with this work item."`
 }
 
 func (p Principal) canReadAddress(address string) bool {
@@ -62,6 +67,11 @@ func (s *Store) Post(ctx context.Context, who Principal, input PostMessage) (Mes
 	}
 	if input.ReplyTo < 0 || input.WorkID < 0 {
 		return Message{}, InputError("invalid reply or work ID")
+	}
+	switch input.Kind {
+	case "", "start", "phase", "merge", "deploy", "done":
+	default:
+		return Message{}, InputError("message kind must be start, phase, merge, deploy or done")
 	}
 	if input.ProjectTag != "" {
 		tag, err := normalizeProjectTag(input.ProjectTag)
@@ -97,12 +107,20 @@ func (s *Store) Post(ctx context.Context, who Principal, input PostMessage) (Mes
 			input.ProjectTag = parent.ProjectTag
 			if input.WorkID == 0 {
 				input.WorkID = parent.WorkID
+			} else if parent.WorkID > 0 && input.WorkID != parent.WorkID {
+				thread := state.taskReference(parent.WorkID)
+				if thread == "" || !strings.EqualFold(thread, state.taskReference(input.WorkID)) {
+					return Message{}, InputError("a reply must keep the original task thread")
+				}
 			}
 		} else if input.ProjectTag == "" && who.AgentID != "" {
 			if len(who.ProjectTags) != 1 {
 				return Message{}, InputError("specify project_tag when you do not follow exactly one project tag")
 			}
 			input.ProjectTag = who.ProjectTags[0]
+		}
+		if input.Kind != "" && input.WorkID == 0 {
+			return Message{}, InputError("a work update requires a work_id")
 		}
 		if input.WorkID > 0 {
 			if _, exists := state.Work[input.WorkID]; !exists {
@@ -119,13 +137,14 @@ func (s *Store) Post(ctx context.Context, who Principal, input PostMessage) (Mes
 		id := state.Cursor + 1
 		message := Message{Body: input.Body, MessageHeader: MessageHeader{
 			ID: id, At: now, From: who.Address(), FromName: who.DisplayName, FromLabel: who.AgentLabel,
-			ProjectTag: input.ProjectTag, To: input.To, ReplyTo: input.ReplyTo, WorkID: input.WorkID,
+			ProjectTag: input.ProjectTag, To: input.To, ReplyTo: input.ReplyTo, WorkID: input.WorkID, Kind: input.Kind,
 		}}
 		state.Messages = append(state.Messages, message)
 		state.appendEvent(Event{
-			Kind: "message.posted", Actor: message.From, ObjectID: id, ProjectTag: message.ProjectTag, At: now,
+			Kind: "message.posted", Actor: message.From, ObjectID: id, ProjectTag: message.ProjectTag,
+			TaskRef: state.taskReference(input.WorkID), WorkID: input.WorkID, At: now,
 		}, recipients)
-		return message, nil
+		return state.withTaskReference(message), nil
 	})
 }
 
@@ -141,12 +160,16 @@ func (s *Store) ReadMessage(ctx context.Context, who Principal, id int64) (Messa
 	if !found || !message.visibleTo(who) {
 		return Message{}, InputError("message not found")
 	}
-	return message, nil
+	return state.withTaskReference(message), nil
 }
 
 func (s *Store) ReadMessages(ctx context.Context, who Principal, input ReadMessages) ([]Message, error) {
-	if input.Limit < 0 || input.Limit > 100 || input.After < 0 {
-		return nil, InputError("use a nonnegative cursor and a limit up to 100")
+	if input.Limit < 0 || input.Limit > 100 || input.After < 0 || input.WorkID < 0 {
+		return nil, InputError("use a nonnegative cursor and work ID and a limit up to 100")
+	}
+	input.TaskRef = strings.TrimSpace(input.TaskRef)
+	if len(input.TaskRef) > 160 {
+		return nil, InputError("task_ref must be at most 160 bytes")
 	}
 	if input.ProjectTag != "" {
 		tag, err := normalizeProjectTag(input.ProjectTag)
@@ -188,18 +211,30 @@ func (p *projectState) messageByID(id int64) (Message, bool) {
 	return p.Messages[i], true
 }
 
+func (p *projectState) taskReference(workID int64) string {
+	return strings.TrimSpace(p.Work[workID].TaskRef)
+}
+
+func (p *projectState) withTaskReference(message Message) Message {
+	message.TaskRef = p.taskReference(message.WorkID)
+	return message
+}
+
 func (p *projectState) messages(who Principal, input ReadMessages) []Message {
 	if input.Limit == 0 {
 		input.Limit = 30
 	}
 	matches := func(message Message) bool {
-		return (input.ProjectTag == "" || message.ProjectTag == input.ProjectTag) && message.visibleTo(who)
+		return (input.ProjectTag == "" || message.ProjectTag == input.ProjectTag) &&
+			(input.WorkID == 0 || message.WorkID == input.WorkID) &&
+			(input.TaskRef == "" || strings.EqualFold(input.TaskRef, p.taskReference(message.WorkID))) &&
+			message.visibleTo(who)
 	}
 	messages := make([]Message, 0, input.Limit)
 	if input.After == 0 {
 		for i := len(p.Messages) - 1; i >= 0 && len(messages) < input.Limit; i-- {
 			if message := p.Messages[i]; matches(message) {
-				messages = append(messages, message)
+				messages = append(messages, p.withTaskReference(message))
 			}
 		}
 		slices.Reverse(messages)
@@ -207,7 +242,7 @@ func (p *projectState) messages(who Principal, input ReadMessages) []Message {
 	}
 	for _, message := range p.Messages {
 		if message.ID > input.After && matches(message) {
-			messages = append(messages, message)
+			messages = append(messages, p.withTaskReference(message))
 			if len(messages) == input.Limit {
 				break
 			}

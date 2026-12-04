@@ -154,6 +154,22 @@ func TestCoordinationOverHTTP(t *testing.T) {
 	_, err = observer.Report(ctx, observation)
 	must(t, err)
 
+	noticeInput := coord.AddDeployNotice{
+		RequestKey: "reconcile-index", Service: "core", Environment: "staging", Body: "Ask the operator to check the index after rollout.",
+		ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339),
+	}
+	notice := call[coord.DeployNotice](t, ctx, a, "add_deploy_notice", noticeInput)
+	if got := call[coord.DeployNotice](t, ctx, a, "add_deploy_notice", noticeInput); got.ID != notice.ID {
+		t.Fatal("retrying a deploy notice created another notice")
+	}
+	otherNotice := noticeInput
+	otherNotice.RequestKey, otherNotice.Environment = "other-environment", "production"
+	call[coord.DeployNotice](t, ctx, a, "add_deploy_notice", otherNotice)
+	var rejectedNotice coord.DeployNotice
+	if invoke(ctx, b, "clear_deploy_notice", coord.ClearDeployNotice{ID: notice.ID}, &rejectedNotice) == nil {
+		t.Fatal("another account cleared the operator's notice")
+	}
+
 	newRelease := coord.RequestDeploy{
 		RequestKey: "release", Service: "core", Environment: "staging", Revision: "registry/core:10.34",
 		ExpectedPrevious: observation.Revision, WorkID: coreWork.ID,
@@ -161,6 +177,9 @@ func TestCoordinationOverHTTP(t *testing.T) {
 	firstDeploy := call[coord.DeployResult](t, ctx, a, "request_deploy", newRelease)
 	if firstDeploy.State != "granted" || !firstDeploy.NewGrant {
 		t.Fatalf("first rollout was not granted: %+v", firstDeploy)
+	}
+	if len(firstDeploy.Notices) != 1 || firstDeploy.Notices[0].ID != notice.ID {
+		t.Fatalf("a grant must show active notices for its exact target: %+v", firstDeploy.Notices)
 	}
 	if duplicate := call[coord.DeployResult](t, ctx, a, "request_deploy", newRelease); duplicate.NewGrant {
 		t.Fatal("retry grants a second launch")
@@ -172,6 +191,16 @@ func TestCoordinationOverHTTP(t *testing.T) {
 	queued := call[coord.DeployResult](t, ctx, b, "request_deploy", nextRelease)
 	if queued.State != "queued" || queued.BlockedBy != firstDeploy.ID {
 		t.Fatalf("second rollout bypassed active grant: %+v", queued)
+	}
+	if len(queued.Notices) != 1 || queued.Notices[0].ID != notice.ID {
+		t.Fatalf("queued work should also see the active notice: %+v", queued.Notices)
+	}
+	cleared := call[coord.DeployNotice](t, ctx, a, "clear_deploy_notice", coord.ClearDeployNotice{ID: notice.ID, Reason: "Index checked."})
+	if cleared.ClearedAt == nil {
+		t.Fatal("the operator could not clear the notice")
+	}
+	if snapshot := call[coord.Snapshot](t, ctx, b, "project_status", struct{}{}); len(snapshot.DeployNotices) != 1 || snapshot.DeployNotices[0].ID == notice.ID {
+		t.Fatal("the dashboard did not reflect the cleared notice")
 	}
 	observation.State = "progressing"
 	observation.Revision = newRelease.Revision
@@ -188,7 +217,7 @@ func TestCoordinationOverHTTP(t *testing.T) {
 	_, err = observer.Report(ctx, observation)
 	must(t, err)
 	corrected := call[coord.DeployResult](t, ctx, b, "request_deploy", nextRelease)
-	if corrected.State != "stale_base" || corrected.NewGrant || corrected.ObservedRevision != newRelease.Revision {
+	if corrected.State != "stale_base" || corrected.NewGrant || corrected.ObservedRevision != newRelease.Revision || len(corrected.Notices) != 0 {
 		t.Fatalf("stale request must report the running revision without a grant: %+v", corrected)
 	}
 	missingBase := nextRelease

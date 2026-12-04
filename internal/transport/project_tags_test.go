@@ -150,4 +150,45 @@ func TestProjectTaggedChat(t *testing.T) {
 
 	call[coord.AgentInfo](t, ctx, morganUI, "set_agent_projects", coord.SetAgentProjects{ProjectTags: []string{"catalog"}})
 	assertHeaders(morganUI, coord.ReadMessages{}, catalog.ID, dm.ID, reply.ID)
+
+	// A Jira task keeps one thread while its work and channel messages span repositories.
+	sdk := call[coord.WorkView](t, ctx, alexData, "start_work", coord.StartWork{
+		RequestKey: "sdk", Title: "Prepare SDK", Repository: "sdk", Branch: "main",
+		TaskRef: "TASK-42", Paths: []string{"api.go"},
+	})
+	channel := call[coord.WorkView](t, ctx, samAPI, "start_work", coord.StartWork{
+		RequestKey: "channel", Title: "Update integration", Repository: "channel", Branch: "main",
+		TaskRef: "TASK-42", Paths: []string{"client.go"}, AfterWorkID: sdk.ID,
+	})
+	otherTicket := call[coord.WorkView](t, ctx, samAPI, "start_work", coord.StartWork{
+		RequestKey: "other", Title: "Different ticket", Repository: "channel", Branch: "main",
+		TaskRef: "TASK-43", Paths: []string{"other.go"},
+	})
+	sdkStart := call[coord.Message](t, ctx, alexData, "post_message", coord.PostMessage{
+		Kind: "start", WorkID: sdk.ID, Body: "Starting SDK work.",
+	})
+	channelPhase := call[coord.Message](t, ctx, samAPI, "post_message", coord.PostMessage{
+		Kind: "phase", WorkID: channel.ID, Body: "Waiting for the SDK.",
+	})
+	if sdkStart.TaskRef != "TASK-42" || channelPhase.TaskRef != sdkStart.TaskRef || channelPhase.Kind != "phase" {
+		t.Fatal("work update identifiers were lost")
+	}
+	call[coord.AgentInfo](t, ctx, morganUI, "set_agent_projects", coord.SetAgentProjects{ProjectTags: []string{"پرداخت", "catalog"}})
+	assertHeaders(morganUI, coord.ReadMessages{TaskRef: "task-42"}, sdkStart.ID, channelPhase.ID)
+	assertHeaders(samAPI, coord.ReadMessages{TaskRef: "TASK-42"}, channelPhase.ID)
+	assertHeaders(morganUI, coord.ReadMessages{WorkID: sdk.ID}, sdkStart.ID)
+	if invoke(ctx, morganUI, "post_message", coord.PostMessage{ReplyTo: channelPhase.ID, WorkID: otherTicket.ID, Body: "Wrong thread."}, &rejected) == nil {
+		t.Fatal("a reply escaped its original task thread")
+	}
+	linked := call[coord.Message](t, ctx, morganUI, "post_message", coord.PostMessage{
+		ReplyTo: channelPhase.ID, WorkID: sdk.ID, Body: "Both work items are part of this ticket.",
+	})
+	if linked.TaskRef != sdkStart.TaskRef || linked.ProjectTag != channelPhase.ProjectTag {
+		t.Fatalf("the cross-repository reply lost its thread or tag: %+v", linked)
+	}
+	assertHeaders(morganUI, coord.ReadMessages{TaskRef: "TASK-42"}, sdkStart.ID, channelPhase.ID, linked.ID)
+	updates = call[coord.Updates](t, ctx, samAPI, "wait_for_update", coord.WaitInput{After: channelPhase.ID, Seconds: 1})
+	if len(updates.Events) != 1 || updates.Events[0].TaskRef != "TASK-42" || updates.Events[0].WorkID != sdk.ID {
+		t.Fatalf("the reply event lost its task metadata: %+v", updates.Events)
+	}
 }

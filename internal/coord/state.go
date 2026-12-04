@@ -14,6 +14,8 @@ type Event struct {
 	ObjectID   int64     `json:"object_id,omitempty"`
 	Target     string    `json:"target,omitempty"`
 	ProjectTag string    `json:"project_tag,omitempty"`
+	TaskRef    string    `json:"task_ref,omitempty"`
+	WorkID     int64     `json:"work_id,omitempty"`
 	At         time.Time `json:"at"`
 }
 
@@ -23,19 +25,20 @@ type loggedEvent struct {
 }
 
 type projectState struct {
-	dirty        bool
-	Cursor       int64                          `json:"cursor"`
-	Work         map[int64]Work                 `json:"work"`
-	Messages     []Message                      `json:"messages"`
-	Deployments  map[int64]Deployment           `json:"deployments"`
-	Environments map[string]ObservedEnvironment `json:"environments"`
-	Events       []loggedEvent                  `json:"events"`
+	dirty         bool
+	Cursor        int64                          `json:"cursor"`
+	Work          map[int64]Work                 `json:"work"`
+	Messages      []Message                      `json:"messages"`
+	Deployments   map[int64]Deployment           `json:"deployments"`
+	DeployNotices map[int64]DeployNotice         `json:"deploy_notices,omitempty"`
+	Environments  map[string]ObservedEnvironment `json:"environments"`
+	Events        []loggedEvent                  `json:"events"`
 }
 
 func decodeState(raw []byte) (projectState, error) {
 	state := projectState{
 		Work: make(map[int64]Work), Deployments: make(map[int64]Deployment),
-		Environments: make(map[string]ObservedEnvironment),
+		Environments: make(map[string]ObservedEnvironment), DeployNotices: make(map[int64]DeployNotice),
 	}
 	err := json.Unmarshal(raw, &state)
 	return state, err
@@ -70,6 +73,7 @@ type Snapshot struct {
 	Work                 []WorkView        `json:"work"`
 	Environments         []EnvironmentView `json:"environments"`
 	Deployments          []Deployment      `json:"deployments"`
+	DeployNotices        []DeployNotice    `json:"deploy_notices,omitempty"`
 	RecentMessages       []Message         `json:"recent_messages"`
 	RecentMessageHeaders []MessageHeader   `json:"recent_message_headers,omitempty"`
 }
@@ -89,6 +93,7 @@ func (s *Store) Snapshot(ctx context.Context, who Principal) (Snapshot, error) {
 		You: who, YourAddress: who.Address(), Cursor: state.Cursor, Work: make([]WorkView, 0),
 		Environments: make([]EnvironmentView, 0), Deployments: make([]Deployment, 0),
 		Members: make([]Principal, 0), RecentMessages: make([]Message, 0),
+		DeployNotices: state.activeDeployNotices("", "", now),
 	}
 	recent := state.messages(who, ReadMessages{Limit: 15})
 	if who.AgentID == "" {

@@ -14,7 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const Version = "0.4.4"
+const Version = "0.5.0"
 
 type Login struct {
 	Username string `json:"username"`

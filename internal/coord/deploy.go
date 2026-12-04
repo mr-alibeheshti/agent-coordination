@@ -53,9 +53,10 @@ type Deployment struct {
 
 type DeployResult struct {
 	Deployment
-	NewGrant   bool   `json:"new_grant,omitempty"`
-	BlockedBy  int64  `json:"blocked_by,omitempty"`
-	WaitingFor string `json:"waiting_for,omitempty"`
+	NewGrant   bool           `json:"new_grant,omitempty"`
+	BlockedBy  int64          `json:"blocked_by,omitempty"`
+	WaitingFor string         `json:"waiting_for,omitempty"`
+	Notices    []DeployNotice `json:"notices,omitempty"`
 }
 
 func targetKey(service, environment string) string { return service + "/" + environment }
@@ -176,8 +177,9 @@ func (s *Store) RequestDeploy(ctx context.Context, who Principal, input RequestD
 			state.Deployments[own.ID] = own
 			state.event(now, "deployment.queued", who.Address(), own.ID, key)
 		}
+		out := DeployResult{Deployment: own, Notices: state.activeDeployNotices(input.Service, input.Environment, now)}
 		if own.State != "queued" {
-			return DeployResult{Deployment: own}, nil
+			return out, nil
 		}
 		var previous int64
 		for id, current := range state.Deployments {
@@ -185,18 +187,21 @@ func (s *Store) RequestDeploy(ctx context.Context, who Principal, input RequestD
 				continue
 			}
 			if current.State == "granted" {
-				return DeployResult{Deployment: own, BlockedBy: id, WaitingFor: "an active deployment"}, nil
+				out.BlockedBy, out.WaitingFor = id, "an active deployment"
+				return out, nil
 			}
 			if current.State == "queued" && id < own.ID && (previous == 0 || id < previous) {
 				previous = id
 			}
 		}
 		if previous != 0 {
-			return DeployResult{Deployment: own, BlockedBy: previous, WaitingFor: "an earlier deployment request"}, nil
+			out.BlockedBy, out.WaitingFor = previous, "an earlier deployment request"
+			return out, nil
 		}
 		view := state.Environments[key].view(now)
 		if view.State != "ready" {
-			return DeployResult{Deployment: own, WaitingFor: "a fresh, ready environment observation"}, nil
+			out.WaitingFor = "a fresh, ready environment observation"
+			return out, nil
 		}
 		own.ObservedRevision = view.Revision
 		switch {
@@ -214,7 +219,9 @@ func (s *Store) RequestDeploy(ctx context.Context, who Principal, input RequestD
 		}
 		state.Deployments[own.ID] = own
 		state.event(now, "deployment."+own.State, who.Address(), own.ID, key)
-		return DeployResult{Deployment: own, NewGrant: own.State == "granted"}, nil
+		out.Deployment = own
+		out.NewGrant = own.State == "granted"
+		return out, nil
 	})
 }
 
