@@ -31,6 +31,7 @@ const workspaceNoteSuffix = "` workspace."
 const skillV040Hash = "8e35e7f3886b98d7624ae4bbdd881addd2fae12a6f7e0baf1cdfea847993b327"
 const skillV041Hash = "1b3b1f7920ce2e6b9957a99a528248d73188117f7246f5c862b33fe7f42ccb94"
 const skillV042Hash = "687585726a4237b31800a3f9918164f613719fdefde0027a26fc6b66e8a661db"
+const skillV043Hash = "7ec3b8e4c931a228333c80bb9fccb41d94e8e7d11594a131ed9d1688a2d65344"
 
 var workspaceSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,79}$`)
 
@@ -267,7 +268,7 @@ func canUpdateSkill(existing, desired []byte) bool {
 		}
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(existing))
-	return hash == skillV040Hash || hash == skillV041Hash || hash == skillV042Hash
+	return hash == skillV040Hash || hash == skillV041Hash || hash == skillV042Hash || hash == skillV043Hash
 }
 
 func install(ctx context.Context, target string) error {

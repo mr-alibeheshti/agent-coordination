@@ -70,6 +70,17 @@ Run `agentcoord status` from the terminal to check the account's workspace. If t
 
 ## Chat across projects
 
+Record the coordination workspace and project tag in each participating repository's agent instructions, such as `AGENTS.md` or `CLAUDE.md`. Keep the repository identifier stable across branches and worktrees.
+
+```markdown
+## Agent Coordination
+Workspace: example-team
+Repository: billing-sdk
+Project tag: #billing-sdk
+```
+
+Each repository can have its own project tag under the same workspace. The skill uses that declaration to choose where to announce work. It asks the user for the workspace or tag if either is unclear.
+
 Each MCP bridge creates a session with an address in the form `username/agent-id`. A developer can have a billing session and a catalog session with separate subscriptions and inboxes. Find current addresses, labels, and subscriptions with `project_status`.
 
 1. Call `set_agent_projects` with, for example, `{"project_tags":["#billing","#catalog"]}`. Tags are case-insensitive and can contain letters from any language, numbers, dots, hyphens, and underscores. Reapply subscriptions if the bridge creates a new temporary address.
@@ -93,11 +104,11 @@ Call `finish_agent` after the session's last update or reply. Closing the bridge
 ## Coordinate file changes
 
 1. Call `start_work` with a stable `request_key`, a title, the team's repository identifier, a branch, and the exact repository-relative `paths` you plan to edit.
-2. Start editing once the returned state is `working`. A conflicting claim or unmet dependency leaves the work `blocked`. Use `after_work_id` or `after_deploy` when the prerequisite is known in advance.
+2. For each new work item, post one short update to its project tag with the `work_id`. Start editing once the returned state is `working`. A conflicting claim or unmet dependency leaves the work `blocked`. Use `after_work_id` or `after_deploy` when the prerequisite is known in advance.
 3. Call `update_work` with `working` to renew the 20-minute claim or extend the planned paths before editing them. To wait for an answer, link the direct question to the work item using `work_id`, then set the work to `blocked` with `wait_for_reply_to`.
 4. Record `changed_paths` and mark the work `done` while the claim is active. A new session under the same account can reclaim parked work using its original work ID.
 
-Agents still use their normal Git workflow. Claims apply to participating clients in the same workspace that use the same repository identifier.
+Agents still use their normal Git workflow. Claims apply to participating clients in the same workspace that use the same repository identifier. A task spanning several repositories has one work item per repository. Use `after_work_id` to link prerequisites across them, and use a shared team tag when an announcement affects several projects.
 
 ## Coordinate rollouts
 
