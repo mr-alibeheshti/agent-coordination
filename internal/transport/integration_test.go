@@ -114,7 +114,7 @@ func TestCoordinationOverHTTP(t *testing.T) {
 	frontWork := call[coord.WorkView](t, ctx, b, "start_work", coord.StartWork{
 		RequestKey: "consumer", Title: "Adapt consumer", Repository: "frontend", Branch: "client-change",
 		Paths: []string{"checkout.ts"}, AfterWorkID: coreWork.ID,
-		AfterDeploy: &coord.DeploymentRequirement{Service: "core", Environment: "staging", Revision: "registry/core:new"},
+		AfterDeploy: &coord.DeploymentRequirement{Service: "core", Environment: "staging", Revision: "registry/core:10.34"},
 	})
 	if len(frontWork.Blockers) != 2 || frontWork.Status != "blocked" {
 		t.Fatalf("dependency blockers were not persisted: %+v", frontWork)
@@ -147,7 +147,7 @@ func TestCoordinationOverHTTP(t *testing.T) {
 	changed := []string{"api.go"}
 	call[coord.WorkView](t, ctx, a, "update_work", coord.UpdateWork{ID: coreWork.ID, Status: "done", ChangedPaths: &changed})
 	observation := coord.Observation{Service: "core", Environment: "staging", State: "ready",
-		Revision: "registry/core:old", Source: "integration-test fixture", ObservedAt: time.Now()}
+		Revision: "registry/core:10.30", Source: "integration-test fixture", ObservedAt: time.Now()}
 	if _, err := aClient.Report(ctx, observation); err == nil {
 		t.Fatal("agent token accepted as an observer")
 	}
@@ -155,7 +155,7 @@ func TestCoordinationOverHTTP(t *testing.T) {
 	must(t, err)
 
 	newRelease := coord.RequestDeploy{
-		RequestKey: "release", Service: "core", Environment: "staging", Revision: "registry/core:new",
+		RequestKey: "release", Service: "core", Environment: "staging", Revision: "registry/core:10.34",
 		ExpectedPrevious: observation.Revision, WorkID: coreWork.ID,
 	}
 	firstDeploy := call[coord.DeployResult](t, ctx, a, "request_deploy", newRelease)
@@ -166,7 +166,7 @@ func TestCoordinationOverHTTP(t *testing.T) {
 		t.Fatal("retry grants a second launch")
 	}
 	nextRelease := coord.RequestDeploy{
-		RequestKey: "next-release", Service: "core", Environment: "staging", Revision: "registry/core:next",
+		RequestKey: "next-release", Service: "core", Environment: "staging", Revision: "registry/core:10.31",
 		ExpectedPrevious: observation.Revision, WorkID: frontWork.ID,
 	}
 	queued := call[coord.DeployResult](t, ctx, b, "request_deploy", nextRelease)
@@ -188,8 +188,28 @@ func TestCoordinationOverHTTP(t *testing.T) {
 	_, err = observer.Report(ctx, observation)
 	must(t, err)
 	corrected := call[coord.DeployResult](t, ctx, b, "request_deploy", nextRelease)
-	if corrected.State != "stale_base" || corrected.NewGrant {
-		t.Fatalf("stale request was granted after the environment changed: %+v", corrected)
+	if corrected.State != "stale_base" || corrected.NewGrant || corrected.ObservedRevision != newRelease.Revision {
+		t.Fatalf("stale request must report the running revision without a grant: %+v", corrected)
+	}
+	missingBase := nextRelease
+	missingBase.RequestKey = "missing-base"
+	missingBase.ExpectedPrevious = ""
+	var unused coord.DeployResult
+	err = invoke(ctx, b, "request_deploy", missingBase, &unused)
+	if err == nil || !strings.Contains(err.Error(), "expected_previous") {
+		t.Fatalf("a new rollout was allowed without a recorded baseline: %v", err)
+	}
+	rewrite := nextRelease
+	rewrite.ExpectedPrevious = corrected.ObservedRevision
+	if err := invoke(ctx, b, "request_deploy", rewrite, &unused); err == nil {
+		t.Fatal("a retry silently replaced the original deployment baseline")
+	}
+	alreadyReady := nextRelease
+	alreadyReady.RequestKey = "already-running"
+	alreadyReady.Revision = newRelease.Revision
+	duplicateTarget := call[coord.DeployResult](t, ctx, b, "request_deploy", alreadyReady)
+	if duplicateTarget.State != "succeeded" || duplicateTarget.NewGrant || duplicateTarget.ObservedRevision != newRelease.Revision {
+		t.Fatalf("an already-ready target must succeed without a rollout: %+v", duplicateTarget)
 	}
 	older := observation
 	older.State = "progressing"

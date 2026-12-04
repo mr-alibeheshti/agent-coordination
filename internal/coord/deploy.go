@@ -35,19 +35,20 @@ type RequestDeploy struct {
 	Service          string `json:"service"`
 	Environment      string `json:"environment"`
 	Revision         string `json:"revision" jsonschema:"Exact target image (prefer an immutable digest)"`
-	ExpectedPrevious string `json:"expected_previous,omitempty" jsonschema:"Current ready image expected when this request is granted"`
+	ExpectedPrevious string `json:"expected_previous,omitempty" jsonschema:"Ready image recorded before preparing this rollout. Required for new requests and fixed for this request key."`
 	WorkID           int64  `json:"work_id,omitempty"`
 }
 
 type Deployment struct {
 	RequestDeploy
-	ID          int64      `json:"id"`
-	Owner       string     `json:"owner"`
-	State       string     `json:"state"`
-	Reason      string     `json:"reason,omitempty"`
-	RequestedAt time.Time  `json:"requested_at"`
-	GrantedAt   *time.Time `json:"granted_at,omitempty"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	ID               int64      `json:"id"`
+	Owner            string     `json:"owner"`
+	State            string     `json:"state"`
+	Reason           string     `json:"reason,omitempty"`
+	ObservedRevision string     `json:"observed_revision,omitempty" jsonschema:"Ready image observed when the request was evaluated"`
+	RequestedAt      time.Time  `json:"requested_at"`
+	GrantedAt        *time.Time `json:"granted_at,omitempty"`
+	CompletedAt      *time.Time `json:"completed_at,omitempty"`
 }
 
 type DeployResult struct {
@@ -162,6 +163,9 @@ func (s *Store) RequestDeploy(ctx context.Context, who Principal, input RequestD
 			}
 		}
 		if own.ID == 0 {
+			if input.ExpectedPrevious == "" {
+				return DeployResult{}, InputError("new requests require expected_previous from before rollout preparation")
+			}
 			if input.WorkID > 0 {
 				work, exists := state.Work[input.WorkID]
 				if !exists || work.Owner != who.Address() {
@@ -194,12 +198,13 @@ func (s *Store) RequestDeploy(ctx context.Context, who Principal, input RequestD
 		if view.State != "ready" {
 			return DeployResult{Deployment: own, WaitingFor: "a fresh, ready environment observation"}, nil
 		}
+		own.ObservedRevision = view.Revision
 		switch {
 		case view.Revision == input.Revision:
 			own.State = "succeeded"
 			own.Reason = "target is already observed ready"
 			own.CompletedAt = &now
-		case input.ExpectedPrevious != "" && input.ExpectedPrevious != view.Revision:
+		case input.ExpectedPrevious != view.Revision:
 			own.State = "stale_base"
 			own.Reason = "expected previous image differs from the currently observed ready image"
 			own.CompletedAt = &now

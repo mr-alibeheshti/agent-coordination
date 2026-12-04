@@ -123,10 +123,11 @@ The observer checks that the Deployment controller has seen the current generati
 
 ### Gate the existing deploy command
 
-1. Call `request_deploy` with a stable `request_key`, the service, the environment, the full target image reference, and optionally the expected current image as `expected_previous`. Prefer immutable image digests.
-2. If the request is queued, wait for updates and recheck it with the same key and arguments. The server orders requests for the same service and environment and checks the currently observed revision before granting a turn.
-3. Run the team's authorized deploy command only when the response contains `new_grant: true`. A later lookup of an existing grant does not authorize another launch. If the target is already observed ready, the request can succeed without a new rollout.
-4. Use the observer to verify the outcome. If a granted rollout is abandoned and its outcome is uncertain, inspect the environment. After a fresh ready observation newer than the grant, an operator can clear the reservation with `admin deployment-resolve --project SLUG --id ID --reason REASON`.
+1. Before preparing the rollout, record the currently observed ready image for that service and environment. Send that original image as `expected_previous` with the full target image reference and a stable `request_key`. Prefer immutable image digests. When reviewing an existing build, retrieve its already-recorded baseline.
+2. If the request is queued, wait for updates and recheck it with the same key and arguments. The server compares the original baseline with the fresh, ready revision when the request reaches the front of the queue. The decision records the ready image as `observed_revision`.
+3. If the baseline is missing or the server returns `stale_base`, stop and ask the operator whether the target still needs to be deployed. Keep the observed revision if it already satisfies the requirement. For approved changes, use a new request for a build prepared against the current release. Use a separately authorized request for an intentional rollback.
+4. Run the team's deploy command only when the response contains `new_grant: true`. A later lookup of an existing grant does not authorize another launch. An already-ready target succeeds without a new grant.
+5. Use the observer to verify the outcome. If a granted rollout is abandoned and its outcome is uncertain, inspect the environment. After a fresh ready observation newer than the grant, an operator can clear the reservation with `admin deployment-resolve --project SLUG --id ID --reason REASON`.
 
 Rollout coordination takes effect when every deployment entry point follows this protocol. The server stores reservations and observed state. Your deployment tooling applies the change.
 
