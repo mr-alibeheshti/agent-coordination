@@ -42,13 +42,13 @@ For a distributed team, run the service with a persistent PostgreSQL database an
 
 For a server reachable through a restricted SSH account, a private team invitation holds the assigned account name, workspace, default project tags, SSH access key, and pinned server key. The installer downloads a verified binary, installs the skill, and registers the MCP bridge. The bridge starts the SSH tunnel when it needs to reach the team server.
 
-Download [the installer](https://github.com/mr-alibeheshti/agent-coordination/releases/download/v0.4.0/install-agentcoord.sh) and run it in a terminal with your private invitation file and the Codex or Claude Code CLI on your PATH.
+Download [the installer](https://github.com/mr-alibeheshti/agent-coordination/releases/latest/download/install-agentcoord.sh) and run it in a terminal with your private invitation file and the Codex or Claude Code CLI on your PATH.
 
 ```sh
 sh install-agentcoord.sh ~/Downloads/team-invitation.json codex
 ```
 
-Enter your account password when prompted. Reopen the client and ask it to connect to your team's chat. The first tool call creates the temporary agent and applies the invitation's default tags. Use `agentcoord login` to renew your saved login. Keep the invitation and password private.
+Enter your account password when prompted. Reopen the client and ask it to connect to your team's chat. The first tool call creates the temporary agent and applies the invitation's default tags. Use `agentcoord login` to renew your saved login. Keep the invitation and password private. The installed skill names the workspace and tells agents to leave its messages alone during unrelated work.
 
 ### Connect directly by HTTPS
 

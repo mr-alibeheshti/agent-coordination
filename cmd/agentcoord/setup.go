@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,6 +24,9 @@ import (
 )
 
 const installName = "agent-coordination"
+const previousSkillHash = "8e35e7f3886b98d7624ae4bbdd881addd2fae12a6f7e0baf1cdfea847993b327"
+
+var workspaceSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,79}$`)
 
 type localConfig struct {
 	Server      string     `json:"server"`
@@ -223,6 +228,21 @@ func clients(value string) ([]string, error) {
 	}
 }
 
+func skillForConfig(configFile string) ([]byte, error) {
+	var config localConfig
+	if err := readPrivateJSON(configFile, &config); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return skills.Coordination, nil
+		}
+		return nil, err
+	}
+	if !workspaceSlug.MatchString(config.Project) {
+		return nil, errors.New("invalid workspace in the saved login; log in again")
+	}
+	scope := "\n\nThis installation connects to the `" + config.Project + "` workspace.\n\n"
+	return bytes.Replace(skills.Coordination, []byte("\n\n"), []byte(scope), 1), nil
+}
+
 func install(ctx context.Context, target string) error {
 	chosen, err := clients(target)
 	if err != nil {
@@ -233,6 +253,10 @@ func install(ctx context.Context, target string) error {
 		return err
 	}
 	configFile, err := configPath()
+	if err != nil {
+		return err
+	}
+	skill, err := skillForConfig(configFile)
 	if err != nil {
 		return err
 	}
@@ -271,10 +295,13 @@ func install(ctx context.Context, target string) error {
 			return err
 		}
 		skillPath := filepath.Join(skillHome, "skills", installName, "SKILL.md")
-		if existing, err := os.ReadFile(skillPath); err == nil && !bytes.Equal(existing, skills.Coordination) {
-			return fmt.Errorf("skill at %s has local changes; move it aside to install this copy", skillPath)
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		existingSkill, err := os.ReadFile(skillPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if err == nil && !bytes.Equal(existingSkill, skill) && !bytes.Equal(existingSkill, skills.Coordination) &&
+			fmt.Sprintf("%x", sha256.Sum256(existingSkill)) != previousSkillHash {
+			return fmt.Errorf("skill at %s has local changes; move it aside to install this copy", skillPath)
 		}
 		existing, err := exec.CommandContext(ctx, client, get...).CombinedOutput()
 		if err == nil && (!bytes.Contains(existing, []byte(executable)) || !bytes.Contains(existing, []byte(configFile))) {
@@ -288,7 +315,7 @@ func install(ctx context.Context, target string) error {
 				return fmt.Errorf("register %s MCP: %w", client, err)
 			}
 		}
-		if err := writePrivate(skillPath, skills.Coordination); err != nil {
+		if err := writePrivate(skillPath, skill); err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stdout, "Installed %s skill for %s. Restart the client to load it.\n", installName, client)
